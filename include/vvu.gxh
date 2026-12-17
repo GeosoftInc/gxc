@@ -564,6 +564,33 @@
 
   
 //-----------------------------------------------------------------------------------------------------------
+// GaussianEnergyBroaden_VVU Apply energy-dependent Gaussian broadening (GEB) to a VV, as used to apply a detector's resolution on top of a reference/simulated gamma-ray spectrum.
+//
+// Notes                     FWHM(E) = fwhm_a + fwhm_b*sqrt(E + fwhm_c*E^2), E in MeV - see Fauzi et al.,
+//                           J. Phys.: Conf. Ser. 2431 012070 (2022), doi:10.1088/1742-6596/2431/1/012070.
+//                           
+//                           Per-channel energy is E(channel) = energy_a0 + energy_a1*channel + energy_a2*channel^2,
+//                           i.e. energy_a2 multiplies channel^2 and is not itself squared.
+//                           
+//                           All six coefficients must be on an MeV scale, as required by the FWHM formula. An MCF
+//                           file's energyCal A0/A1/A2 are in keV (e.g. A1 = 11.71875 keV/channel for a
+//                           256-channel/3000 keV detector), so divide all three by 1000 before calling.
+//
+// Available                 2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void GaussianEnergyBroaden_VVU(VV,     // Input (unbroadened) VV
+                                           VV,     // Output (broadened) VV
+                                           real,   // FWHM constant coefficient (MeV)
+                                           real,   // FWHM linear (sqrt) coefficient (MeV^1/2)
+                                           real,   // FWHM quadratic coefficient (unitless)
+                                           real,   // Energy calibration constant term (MeV)
+                                           real,   // Energy calibration linear term (MeV/channel)
+                                           real);  // Energy calibration quadratic term (MeV/channel^2)
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
 // Clip_VVU Clip a VV to a range.
 //
 // Available 5.0.0

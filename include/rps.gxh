@@ -85,9 +85,18 @@
 //-----------------------------------------------------------------------------------------------------------
 // FullSpectralAnalysis_RPS Apply Medusa's Full Spectral Analysis algorithm to extract the radionuclide channels from the spectral data
 //
-// Notes                    
+// Notes                    No aircraft or cosmic background is removed: use spectra corrected by
+//                          RemoveSpectralBackground_RPS.
+//                          
+//                          The fitted concentrations (Bq/kg) are converted to the units of
+//                          ConvertToElemental_RPS: K in %, U in ppm eU and Th in ppm eTh, using
+//                          1 % K = 316 Bq/kg, 1 ppm eU = 12.3 Bq/kg and 1 ppm eTh = 4.1 Bq/kg (the constants
+//                          used to scale the MCF from cps/% and cps/ppm sensitivities). Cs-137 is written in Bq/kg.
+//                          The output channels' units are set accordingly.
 //
-// Available                2026.1.0
+// See also                 RemoveSpectralBackground_RPS, ConvertToElemental_RPS
+//
+// Available                2026.2.0
 //-----------------------------------------------------------------------------------------------------------
 
 [_licensed] void FullSpectralAnalysis_RPS(DB,       // DB Object
@@ -95,6 +104,7 @@
                                           string,   // Spectral data channel name
                                           string,   // Livetime channel name - assumes 1.0 if left blank
                                           string,   // Altitude (e.g. radar altimeter) channel name - assumes 0 if left blank
+                                          string,   // Radon concentration channel name (Bq/m³)
                                           string,   // MCF file
                                           int,      // RPS_FITMODE
                                           string);  // Suffix for output channels
@@ -924,22 +934,312 @@
 
   
 //-----------------------------------------------------------------------------------------------------------
-// StabilizeSpectra_RPS Calculate the A1 stabilization factor and output the stabilized spectra used for Full Spectrum Analysis
+// RemoveSpectralBackground_RPS Remove the aircraft and cosmic background from spectral data
 //
-// Notes                Calculate the A1 stabilization factor and output the stabilized spectra used for Full Spectrum Analysis.
-//                      The stabilization factor is calculated on a per-line basis. 
-//                      The number of array elements in the output stabilized spectrum channel is less than the number of elements in the input
+// Notes                        Medusa's GamMontaj builds a cosmic background spectrum (counts per cosmic channel count) and an
+//                              aircraft background spectrum (cps) from the windowed coefficients, corrected so that their K, U, Th
+//                              and total count window sums match the coefficients. Each record of the output is
+//                              
+//                                 spectrum - cosmic channel * cosmic spectrum - live time * aircraft spectrum
+//                              
+//                              on the energy grid of the input channel. The output keeps the input's units (counts per sample),
+//                              REG and energy base, and stores the coefficients in its REG. The last bin (cosmic counts) is copied
+//                              unchanged. Records with a dummy or non-positive live time, or a dummy cosmic value, are dummy.
+//                              A dummy coefficient means no background for that term.
 //
-// Available            2026.1.0
+// See also                     RadonConcentrationFromSpectralData_RPS, FullSpectralAnalysis_RPS
+//
+// Available                    2026.2.0
 //-----------------------------------------------------------------------------------------------------------
 
-[_licensed] void StabilizeSpectra_RPS(DB,       // DB Object
-                                      int,      // Line to process (NULLSYMB for all selected lines)
-                                      string,   // Input (unstabilized) spectrum channel name
-                                      string,   // MCF file
-                                      string,   // Output A1 factor channel name (optional, can be blank)
-                                      string,   // Output averaged spectrum   channel name (optional, can be blank)
-                                      string);  // Output (stabilized) spectrum channel name
+[_licensed] void RemoveSpectralBackground_RPS(DB,       // DB Object
+                                              int,      // Line to process (NULLSYMB for all selected lines)
+                                              string,   // MCF file
+                                              real,     // Aircraft background value for potassium (cps).
+                                              real,     // Aircraft background value for uranium (cps).
+                                              real,     // Aircraft background value for thorium (cps).
+                                              real,     // Cosmic stripping ratio for potassium (cps/cosmic cps).
+                                              real,     // Cosmic stripping ratio for uranium (cps/cosmic cps).
+                                              real,     // Cosmic stripping ratio for thorium (cps/cosmic cps).
+                                              real,     // Cosmic stripping ratio for total count (cps/cosmic cps).
+                                              string,   // Spectral data channel name
+                                              string,   // Live time channel name - assumes 1 s if left blank (ms units are converted)
+                                              string,   // Cosmic channel name, in counts per sample like the spectrum
+                                              string);  // Output spectral data channel name (created if needed; must differ from the input)
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
+// SpectralRatioRadon_RPS Compute the radon spectrum of each record with Medusa's Jurzak (peak ratio) method, for radon removal
+//
+// Notes                  Within each line, the energy-stabilized spectra, live times and cosmic counts of the records in a
+//                        window centred on each record are summed, and their elevations averaged, before the radon of that
+//                        record is derived. The window is truncated at the line ends and never crosses lines. Records with
+//                        a dummy spectrum or a live time <= 0 are left out of every window, and their radon spectrum is dummy.
+//                        
+//                        Records whose radon concentration is <= 0 get a zero radon spectrum.
+//                        
+//                        A missing or dummy live time is taken as 1 s, and a missing or dummy elevation or cosmic value as 0.
+//
+// Available              2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void SpectralRatioRadon_RPS(DB,       // DB Object
+                                        int,      // Line to process (NULLSYMB for all selected lines)
+                                        string,   // MCF file
+                                        real,     // Aircraft background value for potassium (cps).
+                                        real,     // Aircraft background value for uranium (cps).
+                                        real,     // Aircraft background value for thorium (cps).
+                                        real,     // Cosmic stripping ratio for potassium (cps/cosmic cps).
+                                        real,     // Cosmic stripping ratio for uranium (cps/cosmic cps).
+                                        real,     // Cosmic stripping ratio for thorium (cps/cosmic cps).
+                                        real,     // Cosmic stripping ratio for total count (cps/cosmic cps).
+                                        string,   // Spectral data channel name
+                                        string,   // Livetime channel name - assumes 1.0 if left blank
+                                        string,   // Elevation (e.g. radar altimeter) channel name - assumes 0 if left blank
+                                        string,   // Cosmic counts per second channel name
+                                        int,      // JurzaLLD lower energy level - assumes 265 keV if left blank
+                                        int,      // JurzaULD upper energy level - assumes 395 keV if left blank
+                                        int,      // Medusa GetRadon method: 1 = Jurzak peak ratio, 2 = Jurzak peak ratio with a linear baseline under the low window (352 keV peak only; the window must lie within 210 to 415 keV)
+                                        int,      // Number of records in the stacking window centred on each record. Even values are increased by one. Dummy, 0 or 1 = no stacking.
+                                        VA);      // VA to receive the radon spectrum output
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
+// RadonConcentrationFromWindowedData_RPS Calculate radon concentration from windowed data
+//
+// Notes                                  There no livetime channel specification because it is expected that the two TC channels
+//                                        are already corrected for livetime.
+//
+// Available                              2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void RadonConcentrationFromWindowedData_RPS(DB,       // DB Object
+                                                        int,      // Line to process (NULLSYMB for all selected lines)
+                                                        string,   // Original total count (TC) channel name - before radon was removed
+                                                        string,   // Radon removed total count (TC) channel name
+                                                        real,     // Total count channel start energy (keV)
+                                                        real,     // Total count channel end energy (keV)
+                                                        string,   // MCF file
+                                                        string);  // Output radon concentration channel name (Bq/m³)
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
+// RadonConcentrationFromSpectralData_RPS Apply Medusa's Jurzak method to determine the radon concentration from the spectral data
+//
+// Notes                                  Within each line, the energy-stabilized spectra and live times of the records in a
+//                                        window centred on each record are summed, and their elevations averaged, before the radon of that
+//                                        record is derived. The window is truncated at the line ends and never crosses lines.
+//                                        
+//                                        Radon concentrations <= 0 are written as 0. Records with a dummy spectrum or a live time <= 0
+//                                        are left out of every window and get a dummy radon concentration. A missing or dummy live time is
+//                                        taken as 1 s, and a missing or dummy elevation as 0.
+//                                        
+//                                        No aircraft or cosmic background is removed: use spectra corrected by
+//                                        RemoveSpectralBackground_RPS.
+//
+// See also                               RemoveSpectralBackground_RPS
+//
+// Available                              2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void RadonConcentrationFromSpectralData_RPS(DB,       // DB Object
+                                                        int,      // Line to process (NULLSYMB for all selected lines)
+                                                        string,   // MCF file
+                                                        string,   // Spectral data channel name
+                                                        string,   // Livetime channel name - assumes 1.0 if left blank
+                                                        string,   // Elevation (e.g. radar altimeter) channel name - assumes 0 if left blank
+                                                        int,      // JurzaLLD lower energy level - assumes 265 keV if left blank
+                                                        int,      // JurzaULD upper energy level - assumes 395 keV if left blank
+                                                        int,      // Medusa GetRadon method: 1 = Jurzak peak ratio, 2 = Jurzak peak ratio with a linear baseline under the low window (352 keV peak only; the window must lie within 210 to 415 keV)
+                                                        int,      // Number of records in the stacking window centred on each record. Even values are increased by one. Dummy, 0 or 1 = no stacking.
+                                                        string);  // Output radon concentration channel name (Bq/m³)
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
+// GetCalLibOverview_RPS List the detector types available in an MCL (calibration library) file
+//
+// Notes                 Calls Medusa's OMjson_GetCalLibOverview via the GamMontaj wrapper.
+//                       
+//                       The LST is filled with one item per detector type, with the item name and
+//                       value both set to the detector type name.
+//                       
+//                       mcl_file must be a full file path.
+//
+// Available             2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void GetCalLibOverview_RPS(string,   // Full path to the MCL (calibration library) file
+                                       LST);     // LST to receive the detector type names
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
+// CreateMCF_RPS Generate a new MCF (Medusa Calibration File) from user-provided detector sensitivities
+//
+// Notes         Calls Medusa's OMjson_CreateMCF via the GamMontaj wrapper. GamMontaj sets the scale factor so
+//               that its K-40, U-238 and Th-232 models reproduce SK, SU and STh in their IAEA windows, on average,
+//               at reference_height (rounded to whole metres). reference_height must be between 0 and the highest
+//               height the detector type is calibrated for.
+//               
+//               The resulting calibration content is written to output_mcf_file encrypted. The file can be shared
+//               with other Oasis montaj users.
+//               
+//               mcl_file and output_mcf_file must be full file paths - they are not resolved against
+//               Geosoft's library/UETC search paths.
+//
+// Available     2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void CreateMCF_RPS(string,   // Calibration description (e.g. detector model / survey name)
+                               string,   // Type of the detector (e.g. 4x4x16_inch_CsI)
+                               string,   // Full path to the MCL (calibration library) file for the detector class
+                               real,     // K-40 sensitivity
+                               real,     // U-238 sensitivity
+                               real,     // Th-232 sensitivity
+                               int,      // 1 if SK/SU/STh are in cps/percent (K) or cps/ppm (U, Th); 0 if cps/Bq/kg
+                               real,     // Height (m, at STP) the sensitivities apply at - the nominal altitude of the height correction
+                               real,     // Energy resolution (FWHM) at the Cs-137 662 keV peak (percent)
+                               int,      // Number of channels in the detector MCA (e.g. 256, 512, 1024, 2048, 4096)
+                               string);  // Output MCF file path to write the new calibration file to
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
+// UpgradeMCF_RPS Convert a version 1 MCF file to the new OM (JSON) format
+//
+// Notes          Calls Medusa's OMjson_UpgradeMCF via the GamMontaj wrapper. The resulting calibration content
+//                is written to output_mcf_file encrypted. The file can be shared with other Oasis montaj users.
+//                
+//                mcf_file, mcl_file and output_mcf_file must be full file paths - they are not resolved against
+//                Geosoft's library/UETC search paths.
+//                
+//                Stabilization Conversion: the stabilization factors a0, a1 and a2 are multiplied by 10 during
+//                the upgrade to convert from channel scale to keV scale.
+//
+// Available      2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void UpgradeMCF_RPS(string,   // Full path to the version 1 MCF file
+                                string,   // Type of the detector (e.g. 4x4x16_inch_CsI); must be defined in mcl_file
+                                string,   // Full path to the MCL file for the detector class
+                                string);  // Output MCF file path to write the upgraded calibration file to
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
+// ValidateMCFFile_RPS Validate that a file is a valid MCF (Medusa Calibration File) in the new OM (version 2.0) format
+//
+// Notes               Raises the same error a dialog would otherwise only encounter once it actually tries to
+//                     use the file in a calculation (file not found, or not a valid MCF version 2.0 file - for
+//                     example a version 1.0 MCF that still needs to be converted with the Create or Upgrade MCF
+//                     dialog).
+//                     
+//                     Intended to be called up-front - typically from a dialog's bValidateDialog - so the user
+//                     is warned immediately instead of after a full computation has already run.
+//
+// Available           2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void ValidateMCFFile_RPS(string);  // Full path to the MCF file
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
+// GetMCFInfo_RPS Get the detector information and calibration coefficients of an MCF file
+//
+// Notes          Encrypted MCF files are decrypted in memory only. A file that is not a valid version 2 MCF
+//                raises the same error as ValidateMCFFile_RPS.
+//
+// See also       SetMCFCalibration_RPS
+//
+// Available      2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void GetMCFInfo_RPS(string,       // Full path to the MCF file
+                                var string,   // Detector type
+                                int,          // Detector type string size
+                                var int,      // Number of channels in the detector MCA
+                                var real,     // Energy range of the calibration spectra (keV)
+                                var real,     // Energy calibration constant term (keV)
+                                var real,     // Energy calibration linear term (keV/channel)
+                                var real,     // Energy calibration quadratic term (keV/channel^2)
+                                var real,     // Resolution (FWHM) constant coefficient (MeV)
+                                var real,     // Resolution (FWHM) square-root coefficient (MeV^1/2)
+                                var real,     // Resolution (FWHM) quadratic coefficient
+                                var real);    // Sensitivity scale factor
+#define _GetMCFInfo_RPS(mcf_file, detector_type, mca_channels, energy_range, a0, a1, a2, c0, c1, c2, scale_factor) GetMCFInfo_RPS(mcf_file, detector_type, sizeof(detector_type), mca_channels, energy_range, a0, a1, a2, c0, c1, c2, scale_factor)
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
+// GetMCFPreviewSpectra_RPS Get the K-40, U-238 and Th-232 reference spectra of an MCF file, broadened with a given calibration
+//
+// Notes                    Intended for previewing a calibration before it is written with SetMCFCalibration_RPS;
+//                          the file itself is not changed.
+//                          
+//                          The spectra are those of the lowest elevation in the file that defines any of these
+//                          radioelements. Each is broadened with the given energy calibration and resolution coefficients
+//                          (see GaussianEnergyBroaden_VVU). The spectra are relative intensities: they are scaled
+//                          together so that the largest value across all of them is 100, so the scale factor has no effect
+//                          on the result. The spectra span the energy range returned by GetMCFInfo_RPS.
+//
+// See also                 GetMCFInfo_RPS
+//
+// Available                2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void GetMCFPreviewSpectra_RPS(string,   // Full path to the MCF file
+                                          real,     // Energy calibration constant term (keV)
+                                          real,     // Energy calibration linear term (keV/channel)
+                                          real,     // Energy calibration quadratic term (keV/channel^2)
+                                          real,     // Resolution (FWHM) constant coefficient (MeV)
+                                          real,     // Resolution (FWHM) square-root coefficient (MeV^1/2)
+                                          real,     // Resolution (FWHM) quadratic coefficient
+                                          real,     // Sensitivity scale factor (no effect on the relative spectra)
+                                          VV,       // VV to receive the nuclide code of each spectrum
+                                          VA);      // VA to receive the relative spectra (largest value 100), one row per nuclide code
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
+// SetMCFCalibration_RPS Write a copy of an MCF file with new calibration coefficients
+//
+// Notes                 All other content of the file is preserved. The output is encrypted like the output of
+//                       CreateMCF_RPS, and may be the input file itself.
+//                       
+//                       mcf_file and output_mcf_file must be full file paths.
+//
+// See also              GetMCFInfo_RPS
+//
+// Available             2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void SetMCFCalibration_RPS(string,   // Full path to the MCF file to read
+                                       real,     // Energy calibration constant term (keV)
+                                       real,     // Energy calibration linear term (keV/channel)
+                                       real,     // Energy calibration quadratic term (keV/channel^2)
+                                       real,     // Resolution (FWHM) constant coefficient (MeV)
+                                       real,     // Resolution (FWHM) square-root coefficient (MeV^1/2)
+                                       real,     // Resolution (FWHM) quadratic coefficient
+                                       real,     // Sensitivity scale factor
+                                       string);  // Full path to the MCF file to write
+
+
+  
+//-----------------------------------------------------------------------------------------------------------
+// GetMCFNuclideCodes_RPS Get the nuclide codes defined in an MCF file
+//
+// Notes                  Encrypted MCF files are decrypted in memory only.
+//
+// Available              2026.2.0
+//-----------------------------------------------------------------------------------------------------------
+
+[_licensed] void GetMCFNuclideCodes_RPS(string,   // Full path to the MCF file
+                                        VV);      // VV to receive the nuclide codes, in file order
 
 
 

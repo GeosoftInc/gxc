@@ -44,7 +44,7 @@ int         i,iLen;
 real        rDate,rDay0;
 real        rWeek,rSec;
 
-string(STR_FILE)     sFile,sDatabase;
+string(STR_FILE)     sFile,sDatabase,sImportTemplate;
 string(STR_DEFAULT)  sLine,sName,sGpsDay0,sDate;
 
 
@@ -101,6 +101,9 @@ string(STR_DEFAULT)  sLine,sName,sGpsDay0,sDate;
 
    Strcpy_STR(sGpsDay0,"1999/08/22");       // GPS Week Number Rollover Day
    rDay0 = rScanDate_STR(sGpsDay0,DATE_FORMAT_YYYYMMDD);
+
+   if (_iFindPathEx_SYS("ag_impgps.i3", FIND_LOCAL_GEOSOFT, GEO_DIRECTORY_ETC, sImportTemplate) != 0)
+      Abort_SYS(_("Cannot find GPS import template \"ag_impgps.i3\"."));
       
 
    // --- database name ---
@@ -136,7 +139,7 @@ string(STR_DEFAULT)  sLine,sName,sGpsDay0,sDate;
 
    hWA = Create_WA ("ImportGPS.log",WA_NEW);
 
-   ImportBIN2_DU(Data,sFile,"ag_impgps.i3",sLine,iDUMMY,rDUMMY,hWA);
+   ImportBIN2_DU(Data,sFile,sImportTemplate,sLine,iDUMMY,rDUMMY,hWA);
    if(hWA)  Destroy_WA(hWA);
 
    UnLock_EDB(EData);
